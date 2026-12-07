@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SignAI — Real-Time Sign Language Translator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"
+      crossorigin="anonymous"
+    ></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest"></script>
+  </head>
+  <body
+    class="bg-slate-900 text-slate-100 font-sans min-h-screen flex flex-col"
+  >
+    <header
+      class="border-b border-slate-800 bg-slate-950/80 backdrop-blur px-6 py-4 flex justify-between items-center"
+    >
+      <div class="flex items-center space-x-3">
+        <div
+          class="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-lg"
+        >
+          S
+        </div>
+        <h1 class="text-xl font-bold tracking-wide text-white">
+          SignAI
+          <span class="text-xs text-indigo-400 font-mono">v2.0 Translator</span>
+        </h1>
+      </div>
+      <div
+        id="connection-status"
+        class="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800"
+      >
+        System Standby
+      </div>
+    </header>
+
+    <main
+      class="flex-1 max-w-7xl w-full mx-auto p-6 grid grid-cols-1 lg:grid-cols-3 gap-6"
+    >
+      <section
+        class="lg:col-span-2 bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between overflow-hidden"
+      >
+        <div
+          class="relative w-full aspect-video bg-slate-900 rounded-xl overflow-hidden flex items-center justify-center border border-slate-800"
+        >
+          <video id="webcam" class="hidden" playsinline></video>
+          <canvas
+            id="output_canvas"
+            class="w-full h-full object-cover"
+          ></canvas>
+        </div>
+
+        <div class="mt-4 flex flex-wrap gap-4 justify-between items-center">
+          <div class="space-x-3">
+            <button
+              id="btn-start"
+              onclick="startCamera()"
+              class="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl transition"
+            >
+              Start Camera
+            </button>
+            <button
+              id="btn-stop"
+              onclick="stopCamera()"
+              class="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold rounded-xl transition"
+            >
+              Stop Camera
+            </button>
+          </div>
+          <div class="space-x-2">
+            <button
+              onclick="appendSpace()"
+              class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-sm text-slate-200 rounded-xl transition"
+            >
+              Add Space
+            </button>
+            <button
+              onclick="clearSentence()"
+              class="px-4 py-2 bg-rose-950/60 hover:bg-rose-900 text-sm text-rose-300 rounded-xl transition"
+            >
+              Clear Text
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="bg-slate-950 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between space-y-4"
+      >
+        <div>
+          <h2
+            class="text-lg font-bold text-slate-200 border-b border-slate-800 pb-3"
+          >
+            Sign Language Analysis
+          </h2>
+
+          <div
+            class="my-4 flex justify-between items-center p-4 bg-slate-900/60 rounded-xl border border-slate-800"
+          >
+            <div>
+              <span
+                class="text-xs uppercase tracking-widest text-slate-500 font-semibold"
+                >Active Sign</span
+              >
+              <div
+                id="predicted-letter"
+                class="text-4xl font-black text-indigo-400 font-mono"
+              >
+                --
+              </div>
+            </div>
+            <div class="text-right">
+              <span class="text-xs text-slate-400 font-semibold"
+                >Confidence</span
+              >
+              <div
+                id="confidence-score"
+                class="text-lg font-mono text-indigo-400"
+              >
+                0.0%
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-1 mb-4">
+            <label
+              class="text-xs uppercase tracking-wider text-slate-400 font-semibold"
+              >Spelled Gesture Stream:</label
+            >
+            <div
+              id="sentence-stream"
+              class="w-full max-h-[120px] overflow-y-auto p-3 bg-slate-900 rounded-xl border border-slate-800 text-indigo-200 font-mono text-base leading-relaxed break-all flex-wrap"
+            >
+              ...
+            </div>
+          </div>
+
+          <div
+            class="p-4 rounded-xl bg-indigo-950/40 border border-indigo-800/60 space-y-2"
+          >
+            <span
+              class="text-xs uppercase tracking-widest text-indigo-400 font-bold flex items-center gap-1"
+            >
+              💬 Person's Message (Tarjuma):
+            </span>
+            <p
+              id="translated-meaning"
+              class="text-base text-slate-100 font-medium italic break-words"
+            >
+              "Ishare se baat samajhne ke liye webcam ke samne hand signs
+              banayein..."
+            </p>
+          </div>
+        </div>
+
+        <button
+          onclick="speakMessage()"
+          class="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition flex items-center justify-center gap-2 shadow-lg hover:shadow-emerald-900/30"
+        >
+          🔊 Speak Out Loud (Awaaz me sunein)
+        </button>
+      </section>
+    </main>
+
+    <script>
+      let model;
+      const labels = [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "I",
+        "K",
+        "L",
+        "M",
+        "N",
+        "O",
+        "P",
+        "Q",
+        "R",
+        "S",
+        "T",
+        "U",
+        "V",
+        "W",
+        "X",
+        "Y",
+      ];
+
+      // Page load hotay hi TensorFlow.js model load hoga
+      async function loadTFJSModel() {
+        try {
+          model = await tf.loadLayersModel("./model_js/model.json");
+          console.log("SignAI TFJS Model Loaded Successfully!");
+        } catch (err) {
+          console.error("Error loading TFJS model:", err);
+        }
+      }
+      loadTFJSModel();
+
+      const videoElement = document.getElementById("webcam");
+      const canvasElement = document.getElementById("output_canvas");
+      const canvasCtx = canvasElement.getContext("2d");
+      let cameraInstance = null;
+      let lastApiRequestTime = 0;
+      let isSending = false;
+
+      let accumulatedText = "";
+      let currentHoldSign = "";
+      let holdStartTime = 0;
+      let lastAddedSign = "";
+
+      const SKELETON_CONNECTIONS = [
+        [0, 1],
+        [1, 2],
+        [2, 3],
+        [3, 4],
+        [0, 5],
+        [5, 6],
+        [6, 7],
+        [7, 8],
+        [5, 9],
+        [9, 10],
+        [10, 11],
+        [11, 12],
+        [9, 13],
+        [13, 14],
+        [14, 15],
+        [15, 16],
+        [13, 17],
+        [17, 18],
+        [18, 19],
+        [19, 20],
+        [0, 17],
+      ];
+
+      const handsDetector = new Hands({
+        locateFile: (file) =>
+          `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+      });
+
+      handsDetector.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 0,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5,
+      });
+
+      handsDetector.onResults(processHandResults);
+
+      function processHandResults(results) {
+        canvasElement.width = videoElement.videoWidth || 640;
+        canvasElement.height = videoElement.videoHeight || 480;
+
+        canvasCtx.save();
+        canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+        canvasCtx.drawImage(
+          results.image,
+          0,
+          0,
+          canvasElement.width,
+          canvasElement.height,
+        );
+
+        if (
+          results.multiHandLandmarks &&
+          results.multiHandLandmarks.length > 0
+        ) {
+          const landmarkList = results.multiHandLandmarks[0];
+
+          canvasCtx.strokeStyle = "#6366f1";
+          canvasCtx.lineWidth = 3;
+          SKELETON_CONNECTIONS.forEach(([i, j]) => {
+            const p1 = landmarkList[i];
+            const p2 = landmarkList[j];
+            canvasCtx.beginPath();
+            canvasCtx.moveTo(
+              p1.x * canvasElement.width,
+              p1.y * canvasElement.height,
+            );
+            canvasCtx.lineTo(
+              p2.x * canvasElement.width,
+              p2.y * canvasElement.height,
+            );
+            canvasCtx.stroke();
+          });
+
+          canvasCtx.fillStyle = "#f43f5e";
+          landmarkList.forEach((pt) => {
+            canvasCtx.beginPath();
+            canvasCtx.arc(
+              pt.x * canvasElement.width,
+              pt.y * canvasElement.height,
+              4,
+              0,
+              2 * Math.PI,
+            );
+            canvasCtx.fill();
+          });
+
+          const featureVector = [];
+          landmarkList.forEach((pt) => {
+            featureVector.push(pt.x, pt.y, pt.z);
+          });
+
+          const currentTime = Date.now();
+          if (currentTime - lastApiRequestTime > 250 && !isSending) {
+            transmitLandmarksToBackend(featureVector);
+            lastApiRequestTime = currentTime;
+          }
+        }
+        canvasCtx.restore();
+        hands.onResults((results) => {
+          // 1. Purana visual drawing logic (Canvas clear karna aur lines draw karna - isko REPEAT / DELETE NA KAREIN)
+          canvasCtx.save();
+          canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+          canvasCtx.drawImage(
+            results.image,
+            0,
+            0,
+            canvasElement.width,
+            canvasElement.height,
+          );
+
+          if (results.multiHandLandmarks) {
+            for (const landmarks of results.multiHandLandmarks) {
+              drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {
+                color: "#00FF00",
+                lineWidth: 5,
+              });
+              drawLandmarks(canvasCtx, landmarks, {
+                color: "#FF0000",
+                lineWidth: 2,
+              });
+            }
+          }
+          canvasCtx.restore();
+
+          // 2. YAHAN YEH NAYA CODE ADD KAREIN (Predictions handle karne ke liye):
+          if (
+            results.multiHandLandmarks &&
+            results.multiHandLandmarks.length > 0
+          ) {
+            const landmarks = [];
+            for (const lm of results.multiHandLandmarks[0]) {
+              landmarks.push(lm.x, lm.y, lm.z);
+            }
+
+            // Client-side prediction
+            predictLandmarks(landmarks).then((detectedLetter) => {
+              if (detectedLetter) {
+                console.log("Predicted Sign:", detectedLetter);
+              }
+            });
+          }
+        });
+      }
+
+      async function predictLandmarks(landmarksArray) {
+        if (!model) return null;
+
+        // 21 hand landmarks (x,y,z = 63 values) ko tensor mein convert karein
+        const inputTensor = tf.tensor2d([landmarksArray]);
+        const prediction = model.predict(inputTensor);
+        const scores = await prediction.data();
+        const maxIndex = scores.indexOf(Math.max(...scores));
+
+        // Memory clean up
+        inputTensor.dispose();
+        prediction.dispose();
+
+        return labels[maxIndex];
+      }
+
+      function handleSignHoldLogic(sign, confidence) {
+        if (confidence < 55.0 || sign === "Unknown") return;
+
+        const now = Date.now();
+        if (sign === currentHoldSign) {
+          if (now - holdStartTime > 800 && sign !== lastAddedSign) {
+            accumulatedText += sign;
+            lastAddedSign = sign;
+            currentHoldSign = "";
+            updateSentenceUI();
+          }
+        } else {
+          currentHoldSign = sign;
+          holdStartTime = now;
+        }
+      }
+
+      function updateSentenceUI() {
+        const streamBox = document.getElementById("sentence-stream");
+        streamBox.innerText = accumulatedText || "...";
+        streamBox.scrollTop = streamBox.scrollHeight;
+
+        const meaningBox = document.getElementById("translated-meaning");
+        const cleanText = accumulatedText.trim().toUpperCase();
+
+        if (cleanText.includes("HELLO") || cleanText.includes("HI")) {
+          meaningBox.innerText = "Hello / Assalam-o-Alaikum! Kaisay hain aap?";
+        } else if (cleanText.includes("HELP")) {
+          meaningBox.innerText = "Mujhe aap ki madad ki zaroorat hai.";
+        } else if (
+          cleanText.includes("THANKS") ||
+          cleanText.includes("THANK")
+        ) {
+          meaningBox.innerText = "Aap ka bohot shukriya.";
+        } else if (cleanText.length > 0) {
+          meaningBox.innerText = accumulatedText;
+        } else {
+          meaningBox.innerText =
+            '"Ishare se baat samajhne ke liye webcam ke samne hand signs banayein..."';
+        }
+      }
+
+      function appendSpace() {
+        accumulatedText += " ";
+        lastAddedSign = "";
+        updateSentenceUI();
+      }
+
+      async function clearSentence() {
+        accumulatedText = "";
+        lastAddedSign = "";
+        updateSentenceUI();
+        if ("speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+        }
+        try {
+          await fetch("http://localhost:8000/reset-sentence", {
+            method: "POST",
+          });
+        } catch (e) {
+          console.log("Could not reset backend sentence buffer:", e);
+        }
+      }
+
+      function speakMessage() {
+        const textToSpeak =
+          document.getElementById("translated-meaning").innerText;
+
+        if (!textToSpeak || textToSpeak.includes("Ishare se baat samajhne"))
+          return;
+
+        if ("speechSynthesis" in window) {
+          window.speechSynthesis.cancel(); // Overlap se bachne ke liye
+          const utterance = new SpeechSynthesisUtterance(textToSpeak);
+          utterance.rate = 0.9;
+          utterance.pitch = 1.0;
+          utterance.lang = "en-US";
+          window.speechSynthesis.speak(utterance);
+        } else {
+          alert("Aap ka browser Speech Synthesis support nahi karta.");
+        }
+      }
+
+      function startCamera() {
+        cameraInstance = new Camera(videoElement, {
+          onFrame: async () => {
+            await handsDetector.send({ image: videoElement });
+          },
+          width: 640,
+          height: 480,
+        });
+        cameraInstance.start();
+      }
+
+      function stopCamera() {
+        if (cameraInstance) {
+          cameraInstance.stop();
+        }
+      }
+    </script>
+  </body>
+</html>
